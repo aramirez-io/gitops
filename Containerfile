@@ -1,5 +1,8 @@
 FROM registry.access.redhat.com/ubi9/python-311:latest
 
+USER 0
+RUN dnf -y upgrade && dnf clean all
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
