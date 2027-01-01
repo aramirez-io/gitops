@@ -4,13 +4,8 @@ kind: Kustomization
 resources:
   - ../../base
 
-images:
-  - name: ghcr.io/aramirez-io/gitops/devsecops-demo
-    newName: ghcr.io/aramirez-io/devsecops-demo
-    newTag: "507bba76f9bbac1b89496fd6e8676726c2572859"
-
 replicas:
-  - name: devsecops-demo
+  - name: devsecops-demo-prod
     count: 2
 
 patches:
