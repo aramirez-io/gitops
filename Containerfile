@@ -1,19 +1,22 @@
 FROM registry.access.redhat.com/ubi9/python-311:latest
 
 USER 0
-RUN dnf -y upgrade && dnf clean all
+RUN dnf -y upgrade && dnf clean all && rm -rf /var/cache/dnf/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+USER 1001
 WORKDIR /opt/app-root/src
 
-COPY app/requirements.txt .
+COPY --chown=1001:0 app/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && \
     pip uninstall -y setuptools
 
-COPY app/main.py .
+COPY --chown=1001:0 app/main.py .
+
+RUN chmod g=u ./requirements.txt ./main.py
 
 # Ensure group 0 (OpenShift arbitrary UIDs) has read/execute access
 USER 0
