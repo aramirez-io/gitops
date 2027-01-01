@@ -21,7 +21,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: ghcr.io/1981taurus/devsecops-demo:latest
+          image: ghcr.io/aramirez-io/gitops/devsecops-demo:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 8080

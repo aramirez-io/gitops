@@ -18,7 +18,7 @@ A hardened Python/FastAPI microservice built on Red Hat UBI 9, vulnerability-gat
   Build UBI 9 Image ──▶ Trivy CVE Gate (CRITICAL, HIGH)
                               │  pass (exit 0)
                               ▼
-                  GHCR (ghcr.io/aramirez-io/gitops)
+                  GHCR (ghcr.io/aramirez-io/gitops/devsecops-demo)
                   tags: :latest, :<commit-sha>
                               │
                               ▼  Image pull
@@ -40,7 +40,7 @@ A hardened Python/FastAPI microservice built on Red Hat UBI 9, vulnerability-gat
 | :--- | :--- | :--- |
 | **Container Image** | Minimal enterprise base & pinned deps | `registry.access.redhat.com/ubi9/python-311:latest`; pinned `fastapi==0.115.6` and `uvicorn==0.34.0` |
 | **Container Runtime** | Non-root, OpenShift arbitrary-UID ready | `USER 1001` locally; group `0` (`g=u`) permissions on `/opt/app-root/src` |
-| **Supply Chain (CI)** | Automated CVE gate before publish | Trivy scan (`aquasecurity/trivy-action@0.28.0`) fails build (`exit-code: 1`) on fixable `CRITICAL` / `HIGH` CVEs |
+| **Supply Chain (CI)** | Automated CVE gate before publish | Trivy scan (`aquasecurity/trivy-action@v0.36.0`) fails build (`exit-code: 1`) on fixable `CRITICAL` / `HIGH` CVEs |
 | **Pod / SCC Hardening** | OpenShift `restricted-v2` compliance | `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false` |
 | **Network Isolation** | Default-deny microsegmentation | `default-deny-ingress` policy paired with explicit allow from `network.openshift.io/policy-group: ingress` on TCP `8080` |
 | **Transport Security** | Enforced HTTPS ingress | OpenShift `Route` with `edge` TLS termination and `insecureEdgeTerminationPolicy: Redirect` |
@@ -126,7 +126,7 @@ Every push to `main` triggers `.github/workflows/ci.yml`:
 1. Authenticates to `ghcr.io` with the repository `GITHUB_TOKEN` (`packages: write`).
 2. Builds `./Containerfile` using `docker/build-push-action@v6`.
 3. Scans the local image with Trivy (`ignore-unfixed: true`, `severity: CRITICAL,HIGH`, `exit-code: "1"`).
-4. Pushes `ghcr.io/aramirez-io/gitops:latest` and `ghcr.io/aramirez-io/gitops:<commit-sha>` only if the scan passes.
+4. Pushes `ghcr.io/aramirez-io/gitops/devsecops-demo:latest` and `ghcr.io/aramirez-io/gitops/devsecops-demo:<commit-sha>` only if the scan passes.
 
 > **Package Visibility:** Newly published GHCR packages default to **Private**. Set the `gitops` package visibility to **Public** under GitHub **Packages → Package settings** (or configure an OpenShift `imagePullSecret`) before deploying.
 
