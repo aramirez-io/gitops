@@ -6,7 +6,7 @@ spec:
   template:
     spec:
       containers:
-        - name: devsecops-demo
+        - name: api
           resources:
             requests:
               cpu: 100m
