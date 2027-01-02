@@ -11,7 +11,7 @@ configurations:
 
 replicas:
   - name: devsecops-demo
-    count: 2
+    count: 0
 
 patches:
   - path: patch-resources.yaml
