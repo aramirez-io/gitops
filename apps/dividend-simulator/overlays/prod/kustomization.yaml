@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - pdb.yaml
+
+configMapGenerator:
+  - name: dividend-simulator-config
+    behavior: merge
+    literals:
+      - APP_ENV=prod
+      - APP_VERSION=bde24e1
+      - DEFAULT_MONTHLY_CONTRIBUTION=1500
+
+images:
+  - name: ghcr.io/aramirez-io/dividend-simulator
+    newTag: "bde24e145613ccaa0192e9e893b57114247bc9c1"
+
+replicas:
+  - name: dividend-simulator
+    count: 2
+
+patches:
+  - path: patch-resources.yaml

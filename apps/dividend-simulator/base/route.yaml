@@ -1,0 +1,15 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: dividend-simulator
+  labels:
+    app: dividend-simulator
+spec:
+  to:
+    kind: Service
+    name: dividend-simulator
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
