@@ -4,8 +4,13 @@ kind: Kustomization
 resources:
   - ../../base
 
+nameSuffix: -prod
+
+configurations:
+  - route-nameref.yaml
+
 replicas:
-  - name: devsecops-demo-prod
+  - name: devsecops-demo
     count: 2
 
 patches:
