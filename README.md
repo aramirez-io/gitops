@@ -1,180 +1,127 @@
-# Hardened DevSecOps Microservice (OpenShift GitOps)
+# gitops
 
-[![Build, Scan, and Push](https://github.com/aramirez-io/gitops/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aramirez-io/gitops/actions/workflows/ci.yml)
+Declarative Kubernetes and OpenShift manifests for a Single Node OpenShift (SNO) cluster managed by **Red Hat OpenShift GitOps (Argo CD)**.
 
-A hardened Python/FastAPI microservice built on Red Hat UBI 9, vulnerability-gated in GitHub Actions with Trivy, published to GitHub Container Registry (GHCR), and deployed declaratively to Single-Node OpenShift (SNO) via Red Hat OpenShift GitOps (Argo CD).
+Application source code, `Containerfile` builds, and Trivy CI scans live in separate source repositories—starting with **[aramirez-io/devsecops-demo](https://github.com/aramirez-io/devsecops-demo)**. This repository holds **desired deployment state only** so manifest edits never trigger image rebuilds and `git log` stays strictly a deployment audit trail.
 
----
-
-## Architecture & Delivery Flow
+## Architecture
 
 ```text
-  Developer (WSL / Podman)
-            │
-            ▼  git push (main)
-  GitHub (aramirez-io/gitops)
-            │
-            ▼  GitHub Actions (.github/workflows/ci.yml)
-  Build UBI 9 Image ──▶ Trivy CVE Gate (CRITICAL, HIGH)
-                              │  pass (exit 0)
-                              ▼
-                  GHCR (ghcr.io/aramirez-io/gitops/devsecops-demo)
-                  tags: :latest, :<commit-sha>
-                              │
-                              ▼  Image pull
-  OpenShift SNO 4.x ◀── Argo CD (openshift-gitops)
-  namespace: devsecops-demo   syncs deploy/ (prune + self-heal)
-    ├── NetworkPolicy (default-deny + ingress-only)
-    ├── Deployment (restricted-v2 SCC, read-only rootfs, non-root)
-    ├── Service (TCP 8080)
-    └── Route (edge TLS termination, HTTP → HTTPS redirect)
+aramirez-io/devsecops-demo            GHCR
+  (Source + CI + Trivy) ──────────▶ (Immutable :<commit-sha> images)
+                                             │
+                                             │ image pull by OpenShift node
+                                             ▼
+aramirez-io/gitops  ◀── poll (3m) ── Argo CD (openshift-gitops)
+  (apps/ + appsets/) ── reconcile ─▶   ├── devsecops-demo-dev  (overlays/dev)
+                                       └── devsecops-demo-prod (overlays/prod)
 ```
 
-**Reference Lab Platform:** Single-Node OpenShift 4.x running on Proxmox VE with `htpasswd` authentication, internal image registry enabled, and local DNS/DHCP backed by Pi-hole (Quad9 upstream + DNSSEC).
+Argo CD never builds container images or connects to GHCR—it only reads manifests from this repository and reconciles them against `https://kubernetes.default.svc`. OpenShift pulls container images directly from GHCR.
 
----
-
-## Security Controls
-
-| Layer | Control | Implementation |
-| :--- | :--- | :--- |
-| **Container Image** | Minimal enterprise base & pinned deps | `registry.access.redhat.com/ubi9/python-311:latest`; pinned `fastapi==0.115.6` and `uvicorn==0.34.0` |
-| **Container Runtime** | Non-root, OpenShift arbitrary-UID ready | `USER 1001` locally; group `0` (`g=u`) permissions on `/opt/app-root/src` |
-| **Supply Chain (CI)** | Automated CVE gate before publish | Trivy scan (`aquasecurity/trivy-action@v0.36.0`) fails build (`exit-code: 1`) on fixable `CRITICAL` / `HIGH` CVEs |
-| **Pod / SCC Hardening** | OpenShift `restricted-v2` compliance | `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false` |
-| **Network Isolation** | Default-deny microsegmentation | `default-deny-ingress` policy paired with explicit allow from `network.openshift.io/policy-group: ingress` on TCP `8080` |
-| **Transport Security** | Enforced HTTPS ingress | OpenShift `Route` with `edge` TLS termination and `insecureEdgeTerminationPolicy: Redirect` |
-| **Operations (GitOps)** | Declarative drift remediation | Argo CD `automated` sync with `prune: true` and `selfHeal: true` |
-
----
-
-## Repository Structure
+## Repository Layout
 
 ```text
 .
-├── .dockerignore                  # Excludes VCS, manifests, and secrets from image builds
-├── .gitignore                     # Prevents committing caches, .env, kubeconfig, or htpasswd files
-├── .github/
-│   └── workflows/
-│       └── ci.yml                 # Build, Trivy scan gate, and GHCR publish pipeline
-├── app/
-│   ├── main.py                    # FastAPI service (/healthz, /readyz, /security-check)
-│   └── requirements.txt           # Pinned Python dependencies
-├── deploy/
-│   ├── deployment.yaml            # Hardened Deployment, probes, and resource limits
-│   ├── networkpolicy.yaml         # Default-deny ingress + OpenShift router allow rule
-│   ├── route.yaml                 # TLS-enforced OpenShift Route
-│   └── service.yaml               # ClusterIP Service (8080 → 8080)
-├── Containerfile                  # Hardened UBI 9 container definition
+├── appsets/
+│   ├── dev-apps.yaml                   # Discovers apps/*/overlays/dev  → <app>-dev
+│   └── prod-apps.yaml                  # Discovers apps/*/overlays/prod → <app>-prod
+├── apps/
+│   └── devsecops-demo/
+│       ├── base/
+│       │   ├── kustomization.yaml
+│       │   ├── deployment.yaml         # Hardened Deployment (container: api)
+│       │   ├── service.yaml
+│       │   ├── route.yaml              # OpenShift Route (omit spec.host to avoid collisions)
+│       │   └── networkpolicy.yaml      # default-deny-ingress + allow-from-openshift-ingress
+│       └── overlays/
+│           ├── dev/
+│           │   ├── kustomization.yaml  # nameSuffix: -dev, replicas: 1
+│           │   ├── patch-resources.yaml
+│           │   └── route-nameref.yaml  # Rewrites Route.spec.to.name when nameSuffix is set
+│           └── prod/
+│               ├── kustomization.yaml  # nameSuffix: -prod, replicas: 2, pinned SHA tag
+│               ├── patch-resources.yaml# requests 100m/128Mi, limits 250m/256Mi
+│               └── route-nameref.yaml
 └── README.md
 ```
 
----
+*Argo CD `ApplicationSet` manifests live under `appsets/` rather than inside `apps/`, keeping every folder under `apps/` standard Kustomize YAML that can be rendered or applied locally with `oc kustomize`.*
 
-## API Endpoints
+## Environments & Overlays
 
-| Method & Path | Purpose | Expected Response |
-| :--- | :--- | :--- |
-| `GET /healthz` | Liveness probe | `{"status": "ok"}` |
-| `GET /readyz` | Readiness probe | `{"status": "ready"}` |
-| `GET /security-check` | Runtime posture verification | Pod hostname, UID/GID, root filesystem write check, app version |
+Instead of long-lived `dev` / `prod` Git branches, environments are isolated as **Kustomize overlays** on `main` targeting separate OpenShift namespaces:
 
-Example `/security-check` output inside OpenShift (showing an arbitrary OpenShift-assigned UID and immutable root filesystem):
+| Setting | `base/` | `overlays/dev/` | `overlays/prod/` |
+| :--- | :--- | :--- | :--- |
+| **Target Namespace** | — | `devsecops-demo-dev` | `devsecops-demo-prod` |
+| **Name Suffix** | — | `-dev` | `-prod` |
+| **Replicas** | `1` | `1` | `2` |
+| **Resources (req / limit)** | `50m`/`64Mi` · `250m`/`128Mi` | Defined in `dev/patch-resources.yaml` | `100m`/`128Mi` · `250m`/`256Mi` |
+| **Image Tag** | `ghcr.io/aramirez-io/devsecops-demo` | Pin `newTag` in `kustomization.yaml` | Pinned immutable commit SHA (e.g. `507bba76f9bbac1b89496fd6e8676726c2572859`) |
 
-```json
-{
-  "hostname": "devsecops-demo-xxxxxxxxxx-xxxxx",
-  "uid": 1000720000,
-  "gid": 0,
-  "root_fs_writable": false,
-  "app_version": "1.0.0"
-}
-```
+### Key Manifest Notes
+* **Container name matching:** `base/deployment.yaml` names its container `api`. Every `patch-resources.yaml` must reference `metadata.name: devsecops-demo` (base name before `nameSuffix`) and `- name: api`, otherwise Kustomize appends a second container with no `image:` field.
+* **OpenShift `Route` suffix handling:** Kustomize's default `nameReference` config does not rewrite `spec.to.name` on `route.openshift.io/v1` `Route` objects. Each overlay includes a local `route-nameref.yaml` so `Route.spec.to.name` stays aligned with the suffixed `Service`. *(Because `dev` and `prod` live in separate namespaces, `nameSuffix` and `route-nameref.yaml` are optional if you later prefer identical unsuffixed object names per namespace.)*
+* **Namespace RBAC label:** `ApplicationSet` templates set `managedNamespaceMetadata.labels["argocd.argoproj.io/managed-by"]: openshift-gitops` so newly created namespaces automatically receive the OpenShift GitOps Operator RoleBindings.
 
----
+## Runtime Security Baseline
 
-## Local Build & Hardened Test (Podman / WSL)
+Every workload rendered from `apps/devsecops-demo/base/` enforces:
+* `automountServiceAccountToken: false`
+* `runAsNonRoot: true` and `seccompProfile.type: RuntimeDefault`
+* `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and `capabilities.drop: ["ALL"]`
+* HTTP liveness (`/healthz`) and readiness (`/readyz`) probes on port `8080`
+* `NetworkPolicy` isolation: `default-deny-ingress` plus `allow-from-openshift-ingress`
+* **No plaintext secrets in Git** (if switching a GHCR package or Git repo to private, create cluster Secrets directly via `oc` or adopt an encrypted-in-Git tool such as SOPS or Sealed Secrets)
 
-Build the image and run it locally under the same runtime constraints enforced by OpenShift:
+## Cluster Endpoints (SNO)
 
+| Service | URL |
+| :--- | :--- |
+| **OpenShift Web Console** | `https://console-openshift-console.apps.sno.lab.local` |
+| **OpenShift API** | `https://api.sno.lab.local:6443` |
+| **Argo CD UI** | `https://openshift-gitops-server-openshift-gitops.apps.sno.lab.local` |
+
+*(Argo CD UI access maps the OpenShift `cluster-admins` group to `role:admin`.)*
+
+## Operations
+
+### Bootstrap ApplicationSets (One-Time)
 ```bash
-podman build -f Containerfile -t devsecops-demo:1.0.0 .
-
-podman run --rm -d --name devsecops-test \
-  --read-only \
-  --cap-drop=ALL \
-  --security-opt=no-new-privileges:true \
-  -p 127.0.0.1:8080:8080 \
-  devsecops-demo:1.0.0
+oc apply -f appsets/dev-apps.yaml
+oc apply -f appsets/prod-apps.yaml
 ```
 
-Verify the endpoints from WSL (using `127.0.0.1` avoids IPv6 `localhost` binding mismatches with rootless Podman):
-
+### Validate Overlays Locally Before Pushing
 ```bash
-curl -s [http://127.0.0.1:8080/healthz](http://127.0.0.1:8080/healthz)
-curl -s [http://127.0.0.1:8080/security-check](http://127.0.0.1:8080/security-check)
+oc kustomize apps/devsecops-demo/overlays/dev
+oc kustomize apps/devsecops-demo/overlays/prod
 ```
 
-Expect `"uid": 1001` and `"root_fs_writable": false`. Clean up afterward with `podman stop devsecops-test`.
+### Promote a Release or Roll Back
+1. **Promote to `dev`:** Update `images[].newTag` in `apps/devsecops-demo/overlays/dev/kustomization.yaml` to the passing commit SHA from `aramirez-io/devsecops-demo`.
+2. **Promote to `prod`:** Open a pull request against `main` updating `images[].newTag` in `apps/devsecops-demo/overlays/prod/kustomization.yaml` to the same tested SHA and merge once reviewed.
+3. **Roll back:** Revert the promotion commit (`git revert <commit-sha>`) and merge via PR—Argo CD reconciles back to the previous image tag automatically.
 
----
+### Onboarding a New Application
+1. Create a source repo with its own `Containerfile` and CI/Trivy workflow pushing immutable `:<commit-sha>` tags to GHCR.
+2. Add `apps/<app-name>/base/` and `apps/<app-name>/overlays/{dev,prod}/` here.
+3. Push to `main`—`dev-apps` and `prod-apps` automatically discover the new folders and create `<app-name>-dev` and `<app-name>-prod` Applications and namespaces.
 
-## CI/CD Pipeline
-
-Every push to `main` triggers `.github/workflows/ci.yml`:
-
-1. Authenticates to `ghcr.io` with the repository `GITHUB_TOKEN` (`packages: write`).
-2. Builds `./Containerfile` using `docker/build-push-action@v6`.
-3. Scans the local image with Trivy (`ignore-unfixed: true`, `severity: CRITICAL,HIGH`, `exit-code: "1"`).
-4. Pushes `ghcr.io/aramirez-io/gitops/devsecops-demo:latest` and `ghcr.io/aramirez-io/gitops/devsecops-demo:<commit-sha>` only if the scan passes.
-
-> **Package Visibility:** Newly published GHCR packages default to **Private**. Set the `gitops` package visibility to **Public** under GitHub **Packages → Package settings** (or configure an OpenShift `imagePullSecret`) before deploying.
-
----
-
-## Deployment (OpenShift GitOps / Argo CD)
-
-Apply the Argo CD `Application` resource to continuously reconcile `deploy/` into the `devsecops-demo` namespace:
-
+### Troubleshooting Commands
 ```bash
-oc apply -f - <<EOF
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: devsecops-demo
-  namespace: openshift-gitops
-spec:
-  project: default
-  source:
-    repoURL: [https://github.com/aramirez-io/gitops.git](https://github.com/aramirez-io/gitops.git)
-    targetRevision: main
-    path: deploy
-  destination:
-    server: [https://kubernetes.default.svc](https://kubernetes.default.svc)
-    namespace: devsecops-demo
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-EOF
+# List active Applications and source paths
+oc get applications -n openshift-gitops \
+  -o custom-columns=NAME:.metadata.name,SYNC:.status.sync.status,HEALTH:.status.health.status,PATH:.spec.source.path,NAMESPACE:.spec.destination.namespace
+
+# Force an immediate ApplicationSet refresh
+oc annotate applicationset dev-apps -n openshift-gitops \
+  argocd.argoproj.io/application-set-refresh="$(date +%s)" --overwrite
+
+# Check ApplicationSet generator conditions / errors
+oc get applicationset -n openshift-gitops -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.conditions[?(@.type=="ErrorOccurred")].message}{"\n"}{end}'
+
+# Inspect deployed resources and runtime hardening
+oc get deploy,svc,route,networkpolicy -n devsecops-demo-prod
 ```
-
-### Verify Live Posture
-
-```bash
-oc get pods,svc,route,networkpolicy -n devsecops-demo
-curl -sk [https://devsecops-demo-devsecops-demo.apps.sno.lab.local/security-check](https://devsecops-demo-devsecops-demo.apps.sno.lab.local/security-check)
-```
-
-Replace `apps.sno.lab.local` if your cluster uses a different ingress base domain. Confirm the pod runs with an arbitrary non-zero UID and `"root_fs_writable": false`.
-
----
-
-## Roadmap
-
-- Pin deployments by immutable SHA256 digest and update tags automatically via CI or image updater
-- Sign container images with Cosign and publish SPDX/CycloneDX SBOM artifacts on each run
-- Reorganize manifests under `apps/` with Kustomize overlays (`base/` and `overlays/`) as additional lab services are onboarded
-- Enforce branch protection and PR-only merges to `main` with required Trivy status checks
